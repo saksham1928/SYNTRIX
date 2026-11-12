@@ -46,8 +46,8 @@ function Login() {
     <Container className="d-flex align-items-center justify-content-center min-vh-100">
       <Card className="shadow-lg border-0 bg-dark text-white p-4" style={{ maxWidth: '400px', width: '100%' }}>
         <Card.Body>
-          <h2 className="text-center fw-bold mb-4 text-primary">STRYX Login</h2>
-          
+          <h2 className="text-center fw-bold mb-4 text-primary">SYNTRIX Login</h2>
+
           {error && <Alert variant="danger" className="py-2">{error}</Alert>}
 
           <Form onSubmit={handleLogin}>
@@ -75,4 +75,4 @@ function Login() {
   );
 }
 
-export default Login;
+export default Login;

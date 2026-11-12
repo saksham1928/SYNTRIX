@@ -4,7 +4,7 @@ import {
   Alert, Spinner, ProgressBar, Modal,
 } from 'react-bootstrap';
 import { Link, useNavigate } from 'react-router-dom';
-import AutoControlledVideo from '../../components/AutoControlledVideo/AutoControlledVideo';
+import { SyntrixPlayer } from 'syntrix-plugin';
 import { useAuth } from '../../context/AuthContext';
 
 const API_BASE = 'http://localhost:5000';
@@ -317,14 +317,63 @@ function Dashboard() {
       )}
 
       {!detailLoading && !detailError && currentLecture && (
-        <AutoControlledVideo
-          videoId={currentLecture.videoUrl}
-          courseId={courseDetail?._id}
-          lectureId={currentLecture._id}
-          lecture={currentLecture}
+        <SyntrixPlayer
+          key={currentLecture._id}
+          videoUrl={currentLecture.videoUrl}
+          questions={currentLecture.questions || []}
+          initialVideoWatched={currentLecture.videoWatched}
+          initialCompleted={currentLecture.completed}
           isLastLecture={lectures.length > 0 && currentLecture._id === lectures[lectures.length - 1]._id}
-          onLectureCompleted={handleLectureCompleted}
-          lectureListSlot={
+          onVideoWatched={async () => {
+            try {
+              const token = localStorage.getItem('stryx_token');
+              await fetch(
+                `${API_BASE}/api/courses/${courseDetail?._id}/lectures/${currentLecture._id}/video-watched`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                  },
+                }
+              );
+            } catch (err) {
+              console.error('Error marking video watched:', err);
+            }
+          }}
+          onCheckAnswer={async (questionId, selectedOptionIndex) => {
+            const token = localStorage.getItem('stryx_token');
+            const res = await fetch(
+              `${API_BASE}/api/courses/${courseDetail?._id}/lectures/${currentLecture._id}/quiz/answer`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({ questionId, selectedOptionIndex }),
+              }
+            );
+            return res.json();
+          }}
+          onQuizFinalize={async () => {
+            const token = localStorage.getItem('stryx_token');
+            const res = await fetch(
+              `${API_BASE}/api/courses/${courseDetail?._id}/lectures/${currentLecture._id}/quiz/finalize`,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+              }
+            );
+            return res.json();
+          }}
+          onComplete={(report) => {
+            handleLectureCompleted(currentLecture._id, report);
+          }}
+          sidebarSlot={
             <>
               <div className="px-1 pb-1">
                 <span className="fw-bold text-white small">

@@ -17,6 +17,7 @@
     "react-scripts": "5.0.1",
     "react-webcam": "^7.2.0",
     "react-youtube": "^10.1.0",
+    "syntrix-plugin": "file:../syntrix-plugin",
     "web-vitals": "^2.1.4"
   },
   "scripts": {
