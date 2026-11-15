@@ -15,9 +15,14 @@ function NavigationBar() {
   const isActive = (path) => location.pathname === path;
 
   return (
-    <Navbar bg="black" variant="dark" expand="lg" className="border-bottom border-secondary shadow-sm py-3">
+    <Navbar bg="black" variant="dark" expand="lg" collapseOnSelect className="border-bottom border-secondary shadow-sm py-3">
       <Container fluid className="px-4">
-        <Navbar.Brand as={Link} to="/" className="d-flex align-items-center fw-bold fs-4 text-primary tracking-wide">
+        {/* Role-aware brand link */}
+        <Navbar.Brand
+          as={Link}
+          to={user?.role === 'admin' ? '/admin' : '/'}
+          className="d-flex align-items-center fw-bold fs-4 text-primary tracking-wide"
+        >
           SYNTRIX
         </Navbar.Brand>
 
@@ -27,16 +32,34 @@ function NavigationBar() {
 
             {isAuthenticated ? (
               <>
-                {/* ── Admin nav: only the Admin panel link ── */}
+                {/* ── Admin Navigation ── */}
                 {user?.role === 'admin' ? (
-                  <Nav.Link
-                    as={Link} to="/admin"
-                    className={`px-3 fw-bold ${isActive('/admin') ? 'text-warning' : 'text-warning text-opacity-75'}`}
-                  >
-                    ⚙ Admin Panel
-                  </Nav.Link>
+                  <>
+                    <Nav.Link
+                      as={Link}
+                      to="/admin"
+                      className={`px-3 ${isActive('/admin') ? 'text-warning fw-bold' : 'text-secondary'}`}
+                    >
+                      Admin Dashboard
+                    </Nav.Link>
+                    <Nav.Link
+                      as={Link}
+                      to="/admin/courses"
+                      className={`px-3 ${location.pathname.startsWith('/admin/courses') ? 'text-warning fw-bold' : 'text-secondary'}`}
+                    >
+                      Courses
+                    </Nav.Link>
+                    <Nav.Link
+                      as={Link}
+                      to="/admin/students"
+                      className={`px-3 d-flex align-items-center gap-1 ${location.pathname.startsWith('/admin/students') ? 'text-warning fw-bold' : 'text-secondary'}`}
+                    >
+                      Student Management
+                      <Badge bg="secondary" pill style={{ fontSize: '0.65rem' }}>Soon</Badge>
+                    </Nav.Link>
+                  </>
                 ) : (
-                  /* ── Student nav: full set of pages ── */
+                  /* ── Student Navigation ── */
                   <>
                     <Nav.Link
                       as={Link} to="/"
@@ -65,7 +88,7 @@ function NavigationBar() {
                   </>
                 )}
 
-                {/* User badge — shared for both roles */}
+                {/* User badge */}
                 {user && (
                   <span className="px-3 d-flex align-items-center gap-2">
                     <span className="text-white fw-semibold small">{user.name}</span>
@@ -75,7 +98,7 @@ function NavigationBar() {
                   </span>
                 )}
 
-                {/* Logout — shared for both roles */}
+                {/* Logout */}
                 <Button
                   id="btn-logout"
                   variant="outline-danger"
@@ -102,6 +125,7 @@ function NavigationBar() {
                 </Nav.Link>
               </>
             )}
+
           </Nav>
         </Navbar.Collapse>
       </Container>
@@ -109,4 +133,4 @@ function NavigationBar() {
   );
 }
 
-export default NavigationBar;
+export default NavigationBar;

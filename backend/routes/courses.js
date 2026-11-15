@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
+const User = require('../models/User');
 const { verifyToken, requireAdmin } = require('../middleware/auth');
 
 const router = express.Router();
@@ -185,6 +186,20 @@ router.get('/', verifyToken, async (req, res) => {
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: 'Server error fetching courses.' });
+  }
+});
+
+// ─── GET /api/courses/admin-stats — Admin only: platform counts ───────────────
+router.get('/admin-stats', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const [totalCourses, totalStudents] = await Promise.all([
+      Course.countDocuments(),
+      User.countDocuments({ role: 'student' }),
+    ]);
+    return res.json({ totalCourses, totalStudents });
+  } catch (err) {
+    console.error('Error fetching admin stats:', err);
+    return res.status(500).json({ message: 'Server error fetching admin stats.' });
   }
 });
 

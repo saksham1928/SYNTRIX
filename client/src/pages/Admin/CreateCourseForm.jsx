@@ -3,8 +3,8 @@ import {
   Container, Card, Form, Button, Alert, Spinner,
   Row, Col, Badge,
 } from 'react-bootstrap';
-import { useAuth } from '../../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 
 const API_BASE = 'http://localhost:5000';
 const TOKEN_KEY = 'stryx_token';
@@ -12,17 +12,17 @@ const TOKEN_KEY = 'stryx_token';
 // ── Factory functions ────────────────────────────────────────────────────────
 const EMPTY_QUESTION = () => ({
   questionText: '',
-  options: ['', ''],       // starts with 2 empty options
+  options: ['', ''],
   correctOptionIndex: 0,
 });
 
 const EMPTY_LECTURE = () => ({
   title: '',
   videoUrl: '',
-  questions: [EMPTY_QUESTION()], // every lecture starts with 1 question
+  questions: [EMPTY_QUESTION()],
 });
 
-function Admin() {
+function CreateCourseForm() {
   const { logout } = useAuth();
   const navigate = useNavigate();
 
@@ -96,18 +96,16 @@ function Admin() {
   // ── Option helpers ─────────────────────────────────────────────────────────
   const addOption = (lectureIdx, questionIdx) =>
     setLectures((prev) =>
-      prev.map((lec, i) =>
-        i === lectureIdx
-          ? {
-              ...lec,
-              questions: lec.questions.map((q, qi) =>
-                qi === questionIdx && q.options.length < 4
-                  ? { ...q, options: [...q.options, ''] }
-                  : q
-              ),
-            }
-          : lec
-      )
+      prev.map((lec, i) => {
+        if (i !== lectureIdx) return lec;
+        return {
+          ...lec,
+          questions: lec.questions.map((q, qi) => {
+            if (qi !== questionIdx || q.options.length >= 4) return q;
+            return { ...q, options: [...q.options, ''] };
+          }),
+        };
+      })
     );
 
   const removeOption = (lectureIdx, questionIdx, optionIdx) =>
@@ -260,26 +258,46 @@ function Admin() {
     }
   };
 
-  // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <Container className="py-5" style={{ maxWidth: '860px' }}>
-      {/* ── Page header ── */}
-      <div className="d-flex align-items-center gap-3 mb-4">
-        <h1 className="fw-bold text-warning mb-0">Admin Panel</h1>
-        <Badge bg="warning" text="dark" pill className="px-3 py-2">Create Course</Badge>
+    <Container className="py-4" style={{ maxWidth: '860px' }}>
+      <div className="d-flex align-items-center justify-content-between mb-4">
+        <div className="d-flex align-items-center gap-3">
+          <Button
+            variant="outline-secondary"
+            size="sm"
+            onClick={() => navigate('/admin/courses')}
+            className="text-light"
+          >
+            ← Back to Courses
+          </Button>
+          <h2 className="fw-bold text-warning mb-0">Create Course</h2>
+        </div>
+        <Badge bg="warning" text="dark" pill className="px-3 py-2">
+          New Curriculum
+        </Badge>
       </div>
+
       <p className="text-secondary mb-4">
         Fill in the details below to publish a new course to SYNTRIX. Paste a full YouTube URL
         or just the 11-character video ID in the lecture fields.
       </p>
 
       {success && (
-        <Alert variant="success" className="fw-semibold" onClose={() => setSuccess('')} dismissible>
-          {success}
+        <Alert variant="success" className="d-flex align-items-center justify-content-between mb-4">
+          <span>{success}</span>
+          <Button
+            variant="outline-success"
+            size="sm"
+            onClick={() => navigate('/admin/courses')}
+            className="fw-bold ms-3"
+          >
+            View in Courses List →
+          </Button>
         </Alert>
       )}
+
       {error && (
-        <Alert variant="danger" onClose={() => setError('')} dismissible>
+        <Alert variant="danger" onClose={() => setError('')} dismissible className="mb-4">
           {error}
         </Alert>
       )}
@@ -287,9 +305,8 @@ function Admin() {
       <Card className="bg-dark border border-secondary shadow-lg">
         <Card.Body className="p-4">
           <Form onSubmit={handleSubmit} noValidate>
-
-            {/* ── Course title ── */}
-            <Form.Group className="mb-4" controlId="admin-course-title">
+            {/* Title */}
+            <Form.Group className="mb-4" controlId="create-course-title">
               <Form.Label className="fw-semibold text-light">
                 Course Title <span className="text-danger">*</span>
               </Form.Label>
@@ -307,8 +324,8 @@ function Admin() {
               <Form.Control.Feedback type="invalid">{fieldErrors.title}</Form.Control.Feedback>
             </Form.Group>
 
-            {/* ── Description ── */}
-            <Form.Group className="mb-4" controlId="admin-course-description">
+            {/* Description */}
+            <Form.Group className="mb-4" controlId="create-course-desc">
               <Form.Label className="fw-semibold text-light">
                 Description <span className="text-danger">*</span>
               </Form.Label>
@@ -327,14 +344,13 @@ function Admin() {
               <Form.Control.Feedback type="invalid">{fieldErrors.description}</Form.Control.Feedback>
             </Form.Group>
 
-            {/* ── Lectures ── */}
+            {/* Lectures */}
             <div className="mb-3 d-flex align-items-center justify-content-between">
               <Form.Label className="fw-semibold text-light mb-0">
                 Lectures <span className="text-danger">*</span>
                 <span className="text-secondary ms-2 small">({lectures.length} added)</span>
               </Form.Label>
               <Button
-                id="btn-add-lecture"
                 variant="outline-primary"
                 size="sm"
                 onClick={addLecture}
@@ -356,17 +372,12 @@ function Admin() {
                   style={{ borderRadius: 8 }}
                 >
                   <Card.Body className="p-3">
-                    {/* Lecture header */}
                     <div className="d-flex align-items-center justify-content-between mb-3">
-                      <span
-                        className="fw-semibold text-primary"
-                        style={{ fontSize: '0.85rem', letterSpacing: '0.05em' }}
-                      >
+                      <span className="fw-semibold text-primary" style={{ fontSize: '0.85rem' }}>
                         LECTURE {idx + 1}
                       </span>
                       {lectures.length > 1 && (
                         <Button
-                          id={`btn-remove-lecture-${idx}`}
                           variant="outline-danger"
                           size="sm"
                           onClick={() => removeLecture(idx)}
@@ -378,10 +389,9 @@ function Admin() {
                       )}
                     </div>
 
-                    {/* Lecture title + URL */}
                     <Row className="g-2 mb-3">
                       <Col md={5}>
-                        <Form.Group controlId={`admin-lec-${idx}-title`}>
+                        <Form.Group controlId={`create-lec-${idx}-title`}>
                           <Form.Label className="text-secondary small mb-1">Title</Form.Label>
                           <Form.Control
                             type="text"
@@ -397,13 +407,13 @@ function Admin() {
                         </Form.Group>
                       </Col>
                       <Col md={7}>
-                        <Form.Group controlId={`admin-lec-${idx}-url`}>
+                        <Form.Group controlId={`create-lec-${idx}-url`}>
                           <Form.Label className="text-secondary small mb-1">
                             YouTube URL or Video ID
                           </Form.Label>
                           <Form.Control
                             type="text"
-                            placeholder="https://youtu.be/dQw4w9WgXcQ  or  dQw4w9WgXcQ"
+                            placeholder="https://youtu.be/dQw4w9WgXcQ or dQw4w9WgXcQ"
                             className="bg-dark text-white border-secondary"
                             value={lec.videoUrl}
                             onChange={(e) => updateLecture(idx, 'videoUrl', e.target.value)}
@@ -416,16 +426,16 @@ function Admin() {
                       </Col>
                     </Row>
 
-                    {/* ── Quiz Questions ── */}
+                    {/* Quiz Questions */}
                     <div
                       className="border border-secondary rounded p-3"
                       style={{ background: 'rgba(255,255,255,0.03)' }}
                     >
                       <div className="d-flex align-items-center justify-content-between mb-3">
-                        <span className="fw-semibold text-warning" style={{ fontSize: '0.8rem', letterSpacing: '0.06em' }}>
+                        <span className="fw-semibold text-warning" style={{ fontSize: '0.8rem' }}>
                           LECTURE QUIZ QUESTIONS
                         </span>
-                        <Badge bg="secondary" pill>{lec.questions.length} question{lec.questions.length !== 1 ? 's' : ''}</Badge>
+                        <Badge bg="secondary" pill>{lec.questions.length} question(s)</Badge>
                       </div>
 
                       {fieldErrors[`lec_${idx}_questions`] && (
@@ -439,7 +449,6 @@ function Admin() {
                             className="border border-secondary rounded p-3"
                             style={{ background: 'rgba(0,0,0,0.3)' }}
                           >
-                            {/* Question header */}
                             <div className="d-flex align-items-center justify-content-between mb-2">
                               <Badge bg="primary" pill style={{ fontSize: '0.7rem' }}>
                                 Question {qIdx + 1}
@@ -456,11 +465,10 @@ function Admin() {
                               </Button>
                             </div>
 
-                            {/* Question text */}
-                            <Form.Group className="mb-3" controlId={`lec-${idx}-q-${qIdx}-text`}>
+                            <Form.Group className="mb-3" controlId={`create-lec-${idx}-q-${qIdx}-text`}>
                               <Form.Control
                                 type="text"
-                                placeholder="e.g. What does the useState hook return?"
+                                placeholder="Question text..."
                                 className="bg-dark text-white border-secondary"
                                 value={q.questionText}
                                 onChange={(e) => updateQuestionText(idx, qIdx, e.target.value)}
@@ -471,24 +479,19 @@ function Admin() {
                               </Form.Control.Feedback>
                             </Form.Group>
 
-                            {/* Options */}
                             <div className="d-flex flex-column gap-2 mb-2">
                               {q.options.map((opt, optIdx) => (
                                 <div key={optIdx} className="d-flex align-items-center gap-2">
-                                  {/* Correct-answer radio */}
                                   <Form.Check
                                     type="radio"
                                     name={`correct_${idx}_${qIdx}`}
-                                    id={`correct_${idx}_${qIdx}_${optIdx}`}
+                                    id={`create_correct_${idx}_${qIdx}_${optIdx}`}
                                     checked={q.correctOptionIndex === optIdx}
                                     onChange={() => setCorrectOption(idx, qIdx, optIdx)}
-                                    title="Mark as correct answer"
                                   />
-                                  {/* Option label */}
                                   <span className="text-secondary fw-bold" style={{ minWidth: 20 }}>
                                     {String.fromCharCode(65 + optIdx)}.
                                   </span>
-                                  {/* Option text */}
                                   <div className="flex-grow-1">
                                     <Form.Control
                                       type="text"
@@ -499,20 +502,12 @@ function Admin() {
                                       isInvalid={!!fieldErrors[`lec_${idx}_q_${qIdx}_opt_${optIdx}`]}
                                       style={{ fontSize: '0.88rem' }}
                                     />
-                                    {fieldErrors[`lec_${idx}_q_${qIdx}_opt_${optIdx}`] && (
-                                      <div className="text-danger" style={{ fontSize: '0.75rem' }}>
-                                        {fieldErrors[`lec_${idx}_q_${qIdx}_opt_${optIdx}`]}
-                                      </div>
-                                    )}
                                   </div>
-                                  {/* Delete option */}
                                   <Button
                                     variant="link"
                                     className="text-danger p-0"
-                                    style={{ fontSize: '0.85rem', lineHeight: 1 }}
                                     onClick={() => removeOption(idx, qIdx, optIdx)}
                                     disabled={q.options.length <= 2}
-                                    title="Remove option"
                                   >
                                     ✕
                                   </Button>
@@ -520,19 +515,6 @@ function Admin() {
                               ))}
                             </div>
 
-                            {/* Option-level errors */}
-                            {fieldErrors[`lec_${idx}_q_${qIdx}_options`] && (
-                              <div className="text-danger small mb-1">
-                                {fieldErrors[`lec_${idx}_q_${qIdx}_options`]}
-                              </div>
-                            )}
-                            {fieldErrors[`lec_${idx}_q_${qIdx}_correct`] && (
-                              <div className="text-danger small mb-1">
-                                {fieldErrors[`lec_${idx}_q_${qIdx}_correct`]}
-                              </div>
-                            )}
-
-                            {/* Add option */}
                             <Button
                               variant="outline-secondary"
                               size="sm"
@@ -547,7 +529,6 @@ function Admin() {
                         ))}
                       </div>
 
-                      {/* Add question */}
                       <Button
                         variant="outline-warning"
                         size="sm"
@@ -563,27 +544,17 @@ function Admin() {
               ))}
             </div>
 
-            {/* ── Submit ── */}
             <div className="d-flex justify-content-end">
               <Button
-                id="btn-create-course"
                 variant="warning"
                 type="submit"
                 className="fw-bold px-5"
                 disabled={loading}
                 style={{ color: '#000' }}
               >
-                {loading ? (
-                  <>
-                    <Spinner animation="border" size="sm" className="me-2" />
-                    Creating…
-                  </>
-                ) : (
-                  'Create Course'
-                )}
+                {loading ? <Spinner animation="border" size="sm" /> : 'Create Course'}
               </Button>
             </div>
-
           </Form>
         </Card.Body>
       </Card>
@@ -591,4 +562,4 @@ function Admin() {
   );
 }
 
-export default Admin;
+export default CreateCourseForm;

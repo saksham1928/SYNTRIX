@@ -1,20 +1,25 @@
 import { lazy, Suspense } from 'react';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import ProtectedRoute from '../components/ProtectedRoute/ProtectedRoute';
 import AdminRoute from '../components/AdminRoute/AdminRoute';
 import StudentRoute from '../components/StudentRoute/StudentRoute';
 
-// Lazy-load every page so the heavy Dashboard/MediaPipe bundle
-// is only fetched when the user actually navigates there.
+// Lazy-loaded pages
 const Dashboard = lazy(() => import('../pages/Dashboard/Dashboard'));
-const Courses   = lazy(() => import('../pages/Courses/Courses'));
+const Courses = lazy(() => import('../pages/Courses/Courses'));
 const Analytics = lazy(() => import('../pages/Analytics/Analytics'));
-const Profile   = lazy(() => import('../pages/Profile/Profile'));
-const Login     = lazy(() => import('../pages/Auth/Login'));
-const Register  = lazy(() => import('../pages/Auth/Register'));
-const Admin     = lazy(() => import('../pages/Admin/Admin'));
+const Profile = lazy(() => import('../pages/Profile/Profile'));
+const Login = lazy(() => import('../pages/Auth/Login'));
+const Register = lazy(() => import('../pages/Auth/Register'));
 
-// Shared full-screen spinner shown while a lazy chunk is loading
+// Admin pages
+const AdminLayout = lazy(() => import('../pages/Admin/AdminLayout'));
+const AdminDashboard = lazy(() => import('../pages/Admin/AdminDashboard'));
+const AdminCourses = lazy(() => import('../pages/Admin/AdminCourses'));
+const CreateCourseForm = lazy(() => import('../pages/Admin/CreateCourseForm'));
+const AdminStudents = lazy(() => import('../pages/Admin/AdminStudents'));
+const AdminHeatmap = lazy(() => import('../pages/Admin/AdminHeatmap'));
+
 function PageSpinner() {
   return (
     <div
@@ -34,10 +39,10 @@ function AppRoutes() {
     <Suspense fallback={<PageSpinner />}>
       <Routes>
         {/* Public Routes */}
-        <Route path="/login"    element={<Login />} />
+        <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
 
-        {/* Student-only Protected Routes — admins are redirected to /admin */}
+        {/* Student-only Protected Routes */}
         <Route path="/" element={
           <ProtectedRoute><StudentRoute><Dashboard /></StudentRoute></ProtectedRoute>
         } />
@@ -51,10 +56,17 @@ function AppRoutes() {
           <ProtectedRoute><StudentRoute><Profile /></StudentRoute></ProtectedRoute>
         } />
 
-        {/* Admin-only Route */}
+        {/* Admin-only Nested Routes */}
         <Route path="/admin" element={
-          <ProtectedRoute><AdminRoute><Admin /></AdminRoute></ProtectedRoute>
-        } />
+          <ProtectedRoute><AdminRoute><AdminLayout /></AdminRoute></ProtectedRoute>
+        }>
+          <Route index element={<AdminDashboard />} />
+          <Route path="courses" element={<AdminCourses />} />
+          <Route path="courses/new" element={<CreateCourseForm />} />
+          <Route path="courses/:courseId/lectures/:lectureId/heatmap" element={<AdminHeatmap />} />
+          <Route path="students" element={<AdminStudents />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
+        </Route>
 
         {/* Catch-all */}
         <Route
@@ -71,4 +83,3 @@ function AppRoutes() {
 }
 
 export default AppRoutes;
-
