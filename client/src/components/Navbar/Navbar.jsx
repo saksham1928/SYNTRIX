@@ -55,7 +55,6 @@ function NavigationBar() {
                       className={`px-3 d-flex align-items-center gap-1 ${location.pathname.startsWith('/admin/students') ? 'text-warning fw-bold' : 'text-secondary'}`}
                     >
                       Student Management
-                      <Badge bg="secondary" pill style={{ fontSize: '0.65rem' }}>Soon</Badge>
                     </Nav.Link>
                   </>
                 ) : (

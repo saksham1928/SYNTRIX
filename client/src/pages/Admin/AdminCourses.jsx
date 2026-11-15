@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Container, Card, Button, Badge, Spinner, Alert, Accordion } from 'react-bootstrap';
+import { Container, Card, Button, Badge, Spinner, Alert, Accordion, Modal } from 'react-bootstrap';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 
@@ -14,7 +14,12 @@ function AdminCourses() {
   const [courseDetailsMap, setCourseDetailsMap] = useState({});
   const [loadingDetails, setLoadingDetails] = useState({});
   const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  // Delete modal state
+  const [courseToDelete, setCourseToDelete] = useState(null);
 
   const fetchCourses = useCallback(async () => {
     setLoading(true);
@@ -78,6 +83,77 @@ function AdminCourses() {
     }
   };
 
+  const handleToggleArchive = async (courseId, e) => {
+    e.stopPropagation();
+    setActionLoading(true);
+    setError('');
+    try {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const res = await fetch(`${API_BASE}/api/courses/${courseId}/archive`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (res.status === 401) {
+        logout();
+        navigate('/login');
+        return;
+      }
+
+      const data = await res.json();
+      if (res.ok) {
+        setSuccessMsg(data.message || 'Course archive status updated.');
+        setCourses((prev) =>
+          prev.map((c) => (c._id === courseId ? { ...c, isArchived: data.isArchived } : c))
+        );
+      } else {
+        setError(data.message || 'Failed to update archive status.');
+      }
+    } catch (err) {
+      setError(err.message || 'Network error updating course.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteCourse = async () => {
+    if (!courseToDelete) return;
+    setActionLoading(true);
+    setError('');
+    try {
+      const token = localStorage.getItem(TOKEN_KEY);
+      const res = await fetch(`${API_BASE}/api/courses/${courseToDelete._id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+      });
+
+      if (res.status === 401) {
+        logout();
+        navigate('/login');
+        return;
+      }
+
+      const data = await res.json();
+      if (res.ok) {
+        setSuccessMsg(data.message || 'Course deleted successfully.');
+        setCourses((prev) => prev.filter((c) => c._id !== courseToDelete._id));
+        setCourseToDelete(null);
+      } else {
+        setError(data.message || 'Failed to delete course.');
+      }
+    } catch (err) {
+      setError(err.message || 'Network error deleting course.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
   if (loading) {
     return (
       <Container className="py-5 text-center" style={{ minHeight: '60vh' }}>
@@ -106,6 +182,12 @@ function AdminCourses() {
           + Create New Course
         </Button>
       </div>
+
+      {successMsg && (
+        <Alert variant="success" onClose={() => setSuccessMsg('')} dismissible className="mb-4">
+          {successMsg}
+        </Alert>
+      )}
 
       {error && <Alert variant="danger" onClose={() => setError('')} dismissible className="mb-4">{error}</Alert>}
 
@@ -136,8 +218,15 @@ function AdminCourses() {
                   onClick={() => handleAccordionToggle(course._id)}
                   className="bg-dark"
                 >
-                  <div className="d-flex align-items-center justify-content-between w-100 pe-3">
-                    <span className="fw-bold text-white fs-5">{course.title}</span>
+                  <div className="d-flex align-items-center justify-content-between w-100 pe-3 flex-wrap gap-2">
+                    <div className="d-flex align-items-center gap-2">
+                      <span className="fw-bold text-white fs-5">{course.title}</span>
+                      {course.isArchived && (
+                        <Badge bg="secondary" style={{ fontSize: '0.7rem' }}>
+                          📦 Archived
+                        </Badge>
+                      )}
+                    </div>
                     <Badge bg="primary" pill className="px-3 py-2">
                       {course.lectureCount} lecture{course.lectureCount !== 1 ? 's' : ''}
                     </Badge>
@@ -145,6 +234,40 @@ function AdminCourses() {
                 </Accordion.Header>
 
                 <Accordion.Body className="bg-black border-top border-secondary p-4">
+                  {/* Action Bar */}
+                  <div className="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4 pb-3 border-bottom border-secondary">
+                    <div className="d-flex align-items-center gap-2">
+                      <Button
+                        as={Link}
+                        to={`/admin/courses/${course._id}/edit`}
+                        variant="outline-warning"
+                        size="sm"
+                        className="fw-semibold px-3"
+                      >
+                        ✏️ Edit Course
+                      </Button>
+                      <Button
+                        variant={course.isArchived ? 'outline-success' : 'outline-secondary'}
+                        size="sm"
+                        disabled={actionLoading}
+                        onClick={(e) => handleToggleArchive(course._id, e)}
+                        className="fw-semibold px-3"
+                      >
+                        {course.isArchived ? '📦 Restore Course' : '📦 Archive Course'}
+                      </Button>
+                    </div>
+
+                    <Button
+                      variant="outline-danger"
+                      size="sm"
+                      disabled={actionLoading}
+                      onClick={() => setCourseToDelete(course)}
+                      className="fw-semibold px-3"
+                    >
+                      🗑️ Delete Permanently
+                    </Button>
+                  </div>
+
                   <p className="text-secondary mb-4">{course.description}</p>
                   <h6 className="text-warning fw-semibold mb-3 small tracking-wide">
                     COURSE LECTURES & HEATMAPS
@@ -191,6 +314,45 @@ function AdminCourses() {
           })}
         </Accordion>
       )}
+
+      {/* Delete Confirmation Modal */}
+      <Modal
+        show={Boolean(courseToDelete)}
+        onHide={() => !actionLoading && setCourseToDelete(null)}
+        centered
+        data-bs-theme="dark"
+      >
+        <Modal.Header closeButton className="border-secondary bg-dark text-white">
+          <Modal.Title className="fw-bold text-danger">⚠️ Confirm Permanent Deletion</Modal.Title>
+        </Modal.Header>
+        <Modal.Body className="bg-dark text-light">
+          <p>
+            Are you sure you want to permanently delete{' '}
+            <strong className="text-warning">"{courseToDelete?.title}"</strong>?
+          </p>
+          <div className="p-3 rounded bg-black border border-danger mb-2 small text-secondary">
+            ⚠️ <strong>Warning:</strong> Deleting this course will automatically cascade and permanently
+            remove all associated student enrollments and quiz progress records. This action cannot be undone.
+          </div>
+        </Modal.Body>
+        <Modal.Footer className="border-secondary bg-dark">
+          <Button
+            variant="secondary"
+            onClick={() => setCourseToDelete(null)}
+            disabled={actionLoading}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            onClick={handleDeleteCourse}
+            disabled={actionLoading}
+            className="fw-bold"
+          >
+            {actionLoading ? <Spinner animation="border" size="sm" /> : 'Yes, Delete Permanently'}
+          </Button>
+        </Modal.Footer>
+      </Modal>
     </Container>
   );
 }

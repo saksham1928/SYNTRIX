@@ -100,9 +100,9 @@ function EnrolledCourseCard({ enrollment, onOpen }) {
   if (!course) return null;
 
   const percent = progress.total > 0
-    ? Math.round((progress.completed / progress.total) * 100)
+    ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
     : 0;
-  const isDone = percent === 100;
+  const isDone = percent === 100 || (progress.total > 0 && progress.completed >= progress.total);
 
   return (
     <Card
@@ -135,9 +135,16 @@ function EnrolledCourseCard({ enrollment, onOpen }) {
       />
       <Card.Body className="d-flex flex-column p-4">
         <div className="d-flex align-items-start justify-content-between gap-2 mb-2">
-          <h5 className="fw-bold text-white mb-0" style={{ lineHeight: 1.3 }}>
-            {course.title}
-          </h5>
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <h5 className="fw-bold text-white mb-0" style={{ lineHeight: 1.3 }}>
+              {course.title}
+            </h5>
+            {course.isArchived && (
+              <Badge bg="secondary" pill style={{ fontSize: '0.65rem' }}>
+                📦 Archived
+              </Badge>
+            )}
+          </div>
           {isDone && (
             <Badge bg="success" pill className="px-2 py-1 text-nowrap" style={{ fontSize: '0.7rem' }}>
               ✅ Complete
@@ -184,13 +191,13 @@ function Courses() {
   const navigate = useNavigate();
   const { logout } = useAuth();
 
-  const [allCourses, setAllCourses]           = useState([]);
-  const [enrollments, setEnrollments]         = useState([]);
-  const [loading, setLoading]                 = useState(true);
-  const [error, setError]                     = useState('');
-  const [enrollingId, setEnrollingId]         = useState(null);
-  const [enrollError, setEnrollError]         = useState('');
-  const [activeTab, setActiveTab]             = useState('available');
+  const [allCourses, setAllCourses] = useState([]);
+  const [enrollments, setEnrollments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [enrollingId, setEnrollingId] = useState(null);
+  const [enrollError, setEnrollError] = useState('');
+  const [activeTab, setActiveTab] = useState('available');
 
   // ── Fetch all courses + user's enrollments in parallel ──────────────────────
   const fetchData = useCallback(async () => {
@@ -274,7 +281,7 @@ function Courses() {
     enrollments.map((e) => e.course?._id).filter(Boolean)
   );
   const availableCourses = allCourses.filter(
-    (c) => !enrolledCourseIds.has(c._id)
+    (c) => !enrolledCourseIds.has(c._id) && !c.isArchived
   );
 
   // ── Render ──────────────────────────────────────────────────────────────────

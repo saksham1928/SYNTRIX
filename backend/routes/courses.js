@@ -22,6 +22,9 @@ const extractYouTubeId = (input) => {
   // Embed URL: youtube.com/embed/VIDEO_ID
   const embedMatch = trimmed.match(/\/embed\/([a-zA-Z0-9_-]{11})/);
   if (embedMatch) return embedMatch[1];
+  // Shorts URL: youtube.com/shorts/VIDEO_ID
+  const shortsMatch = trimmed.match(/\/shorts\/([a-zA-Z0-9_-]{11})/);
+  if (shortsMatch) return shortsMatch[1];
   return null;
 };
 
@@ -117,12 +120,17 @@ router.post('/', verifyToken, requireAdmin, async (req, res) => {
 // being parsed as a MongoDB ObjectId.
 router.get('/enrolled', verifyToken, async (req, res) => {
   try {
+    const user = await User.findById(req.user.id).select('role');
+    const isAdmin = user?.role === 'admin';
+
     const enrollments = await Enrollment.find({ user: req.user.id }).populate({
       path: 'course',
-      select: 'title description lectures',
+      select: 'title description lectures isArchived',
     });
 
-    const result = enrollments.map((enr) => {
+    const result = enrollments
+      .filter((enr) => enr.course != null)
+      .map((enr) => {
       const course = enr.course;
       // Build a completion map: lectureId.toString() -> completed
       const completionMap = {};
@@ -143,16 +151,18 @@ router.get('/enrolled', verifyToken, async (req, res) => {
 
       const totalLectures = lecturesWithCompletion.length;
       const completedLectures = lecturesWithCompletion.filter((l) => l.completed).length;
+      const isCompleted = totalLectures > 0 && completedLectures === totalLectures;
 
       return {
         enrollmentId: enr._id,
         enrolledAt: enr.enrolledAt,
-        completedAt: enr.completedAt,
+        completedAt: isCompleted ? enr.completedAt : null,
         course: course
           ? {
             _id: course._id,
             title: course.title,
             description: course.description,
+            isArchived: course.isArchived || false,
             lectures: lecturesWithCompletion,
           }
           : null,
@@ -170,8 +180,11 @@ router.get('/enrolled', verifyToken, async (req, res) => {
 // ─── GET /api/courses — list all courses ────────────────────────────────────
 router.get('/', verifyToken, async (req, res) => {
   try {
-    const courses = await Course.find()
-      .select('_id title description lectures createdBy')
+    const user = await User.findById(req.user.id).select('role');
+    const filter = user?.role === 'admin' ? {} : { isArchived: { $ne: true } };
+
+    const courses = await Course.find(filter)
+      .select('_id title description lectures createdBy isArchived')
       .populate({ path: 'createdBy', select: 'name' });
 
     const result = courses.map((c) => ({
@@ -180,6 +193,7 @@ router.get('/', verifyToken, async (req, res) => {
       description: c.description,
       lectureCount: c.lectures.length,
       createdBy: c.createdBy,
+      isArchived: c.isArchived || false,
     }));
 
     return res.json(result);
@@ -210,6 +224,9 @@ router.get('/:id', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Course not found.' });
     }
 
+    const user = await User.findById(req.user.id).select('role');
+    const isAdmin = user?.role === 'admin';
+
     const course = await Course.findById(req.params.id).select('-__v');
     if (!course) {
       return res.status(404).json({ message: 'Course not found.' });
@@ -220,6 +237,41 @@ router.get('/:id', verifyToken, async (req, res) => {
       user: req.user.id,
       course: course._id,
     });
+
+    // If course is archived, only admins and already-enrolled students retain access
+    if (!isAdmin && course.isArchived && !enrollment) {
+      return res.status(404).json({ message: 'This course is archived and no longer accepting enrollments.' });
+    }
+
+    // ─── LAZY ENROLLMENT SYNC ────────────────────────────────────────────────
+    // If admin added lectures to this course, auto-sync enrollment subdocuments
+    if (enrollment) {
+      const existingLectureIdSet = new Set(enrollment.lectures.map((l) => l.lectureId.toString()));
+      let enrollmentChanged = false;
+
+      course.lectures.forEach((lec) => {
+        if (!existingLectureIdSet.has(lec._id.toString())) {
+          enrollment.lectures.push({
+            lectureId: lec._id,
+            videoWatched: false,
+            quizScore: 0,
+            totalScore: lec.totalObtainableScore || (lec.questions ? lec.questions.length : 0),
+            quizPassed: false,
+            questionScores: [],
+            completed: false,
+            completedAt: null,
+            distractionCount: 0,
+          });
+          enrollmentChanged = true;
+        }
+      });
+
+      // If new lecture was appended, course is no longer 100% complete
+      if (enrollmentChanged) {
+        enrollment.completedAt = null;
+        await enrollment.save();
+      }
+    }
 
     const completionMap = {};
     if (enrollment) {
@@ -235,7 +287,8 @@ router.get('/:id', verifyToken, async (req, res) => {
       });
     }
 
-    // Sanitize lectures: strip correctOptionIndex so students cannot see answers
+    // Sanitize lectures: strip correctOptionIndex for students so they cannot cheat.
+    // If requester is an admin, retain correctOptionIndex so the admin CourseForm can edit/save.
     const sanitizedLectures = course.lectures.map((lec) => {
       const comp = completionMap[lec._id.toString()] || {
         completed: false,
@@ -246,11 +299,17 @@ router.get('/:id', verifyToken, async (req, res) => {
         quizPassed: false,
       };
 
-      const publicQuestions = (lec.questions || []).map((q) => ({
-        _id: q._id,
-        questionText: q.questionText,
-        options: q.options,
-      }));
+      const publicQuestions = (lec.questions || []).map((q) => {
+        const qObj = {
+          _id: q._id,
+          questionText: q.questionText,
+          options: q.options,
+        };
+        if (isAdmin) {
+          qObj.correctOptionIndex = q.correctOptionIndex;
+        }
+        return qObj;
+      });
 
       return {
         _id: lec._id,
@@ -283,6 +342,198 @@ router.get('/:id', verifyToken, async (req, res) => {
   }
 });
 
+// ─── PUT /api/courses/:id — Admin only: update course ─────────────────────────
+router.put('/:id', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(404).json({ message: 'Course not found.' });
+    }
+
+    const course = await Course.findById(id);
+    if (!course) {
+      return res.status(404).json({ message: 'Course not found.' });
+    }
+
+    const { title, description, lectures } = req.body;
+    if (!title || !title.trim()) return res.status(400).json({ message: 'Course title is required.' });
+    if (!description || !description.trim()) return res.status(400).json({ message: 'Course description is required.' });
+    if (!Array.isArray(lectures) || lectures.length === 0) return res.status(400).json({ message: 'At least one lecture is required.' });
+
+    // Map existing lectures for quick lookup
+    const existingLectureMap = new Map();
+    course.lectures.forEach((l) => existingLectureMap.set(l._id.toString(), l));
+
+    const processedLectures = [];
+    const changedVideoLectureIds = [];
+
+    for (let i = 0; i < lectures.length; i++) {
+      const lec = lectures[i];
+      if (!lec.title || !lec.title.trim()) return res.status(400).json({ message: `Lecture ${i + 1}: title is required.` });
+      if (!lec.videoUrl) return res.status(400).json({ message: `Lecture ${i + 1}: videoUrl is required.` });
+
+      const videoId = extractYouTubeId(lec.videoUrl);
+      if (!videoId) return res.status(400).json({ message: `Lecture ${i + 1}: invalid YouTube URL or ID.` });
+
+      const existingLec = lec._id ? existingLectureMap.get(lec._id.toString()) : null;
+
+      // Track if video changed on existing lecture to reset watch status for incomplete students
+      if (existingLec && existingLec.videoUrl !== videoId) {
+        changedVideoLectureIds.push(existingLec._id);
+      }
+
+      // Enforce Quiz Rules for existing lectures:
+      // Questions and options counts cannot be modified; text and answers can be updated.
+      if (existingLec) {
+        if (!Array.isArray(lec.questions) || lec.questions.length !== existingLec.questions.length) {
+          return res.status(400).json({ message: `Lecture ${i + 1}: Question count on existing lectures cannot be changed.` });
+        }
+      } else {
+        if (!Array.isArray(lec.questions) || lec.questions.length < 1) {
+          return res.status(400).json({ message: `Lecture ${i + 1}: At least one quiz question is required.` });
+        }
+      }
+
+      const processedQuestions = [];
+      for (let qIdx = 0; qIdx < lec.questions.length; qIdx++) {
+        const q = lec.questions[qIdx];
+        if (!q.questionText || !q.questionText.trim()) return res.status(400).json({ message: `Lecture ${i + 1}, Question ${qIdx + 1}: text required.` });
+        if (!Array.isArray(q.options) || q.options.length < 2 || q.options.length > 4) {
+          return res.status(400).json({ message: `Lecture ${i + 1}, Question ${qIdx + 1}: must have 2–4 options.` });
+        }
+
+        // Find existing question if this is an existing lecture to preserve answer if omitted
+        const existingQ = existingLec && q._id ? existingLec.questions.id(q._id) : null;
+        let correctIdx = q.correctOptionIndex;
+        if (typeof correctIdx !== 'number' && existingQ && typeof existingQ.correctOptionIndex === 'number') {
+          correctIdx = existingQ.correctOptionIndex;
+        }
+        if (typeof correctIdx !== 'number' || correctIdx < 0 || correctIdx >= q.options.length) {
+          correctIdx = 0;
+        }
+
+        const qObj = {
+          questionText: q.questionText.trim(),
+          options: q.options.map((o) => o.trim()),
+          correctOptionIndex: correctIdx,
+        };
+        // Preserve question _id if existing
+        if (q._id && mongoose.Types.ObjectId.isValid(q._id)) {
+          qObj._id = q._id;
+        }
+        processedQuestions.push(qObj);
+      }
+
+      const lecObj = {
+        title: lec.title.trim(),
+        videoUrl: videoId,
+        order: i, // Guaranteed sequential 0, 1, 2...
+        durationSeconds: lec.durationSeconds || existingLec?.durationSeconds || 0,
+        questions: processedQuestions,
+        totalObtainableScore: processedQuestions.length,
+      };
+
+      // Preserve lecture _id if existing
+      if (existingLec) {
+        lecObj._id = existingLec._id;
+      }
+
+      processedLectures.push(lecObj);
+    }
+
+    course.title = title.trim();
+    course.description = description.trim();
+    course.lectures = processedLectures;
+
+    // Must call course.save() to trigger pre-save hook and sorting
+    await course.save();
+
+    // 1. Detect newly added lectures and sync them to all existing student enrollments
+    const newLectures = course.lectures.filter((l) => !existingLectureMap.has(l._id.toString()));
+    if (newLectures.length > 0) {
+      for (const newLec of newLectures) {
+        await Enrollment.updateMany(
+          { course: course._id, 'lectures.lectureId': { $ne: newLec._id } },
+          {
+            $push: {
+              lectures: {
+                lectureId: newLec._id,
+                videoWatched: false,
+                quizScore: 0,
+                totalScore: newLec.totalObtainableScore || (newLec.questions ? newLec.questions.length : 0),
+                quizPassed: false,
+                questionScores: [],
+                completed: false,
+                completedAt: null,
+                distractionCount: 0,
+              },
+            },
+          }
+        );
+      }
+
+      // Because the course now has new uncompleted lectures, reset completedAt for all enrolled students
+      await Enrollment.updateMany(
+        { course: course._id },
+        { $set: { completedAt: null } }
+      );
+    }
+
+    // 2. If any lecture's video changed, reset videoWatched for students who haven't completed it
+    if (changedVideoLectureIds.length > 0) {
+      await Enrollment.updateMany(
+        { course: course._id, 'lectures.lectureId': { $in: changedVideoLectureIds }, 'lectures.completed': false },
+        { $set: { 'lectures.$[elem].videoWatched': false } },
+        { arrayFilters: [{ 'elem.lectureId': { $in: changedVideoLectureIds }, 'elem.completed': false }] }
+      );
+    }
+
+    return res.json(course);
+  } catch (err) {
+    console.error('Error updating course:', err);
+    return res.status(500).json({ message: 'Server error updating course.' });
+  }
+});
+
+// ─── PATCH /api/courses/:id/archive — Admin only: toggle archive state ─────────
+router.patch('/:id/archive', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) return res.status(404).json({ message: 'Course not found.' });
+
+    const course = await Course.findById(id);
+    if (!course) return res.status(404).json({ message: 'Course not found.' });
+
+    course.isArchived = !course.isArchived;
+    await course.save();
+
+    return res.json({ _id: course._id, isArchived: course.isArchived, message: course.isArchived ? 'Course archived.' : 'Course restored.' });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: 'Server error toggling archive status.' });
+  }
+});
+
+// ─── DELETE /api/courses/:id — Admin only: cascade delete course ──────────────
+router.delete('/:id', verifyToken, requireAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) return res.status(404).json({ message: 'Course not found.' });
+
+    const course = await Course.findById(id);
+    if (!course) return res.status(404).json({ message: 'Course not found.' });
+
+    await Course.findByIdAndDelete(id);
+    // Cascade delete enrollments to prevent orphan records
+    await Enrollment.deleteMany({ course: id });
+
+    return res.json({ message: `Course "${course.title}" and all associated student enrollments deleted.` });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: 'Server error deleting course.' });
+  }
+});
+
 // ─── POST /api/courses/:courseId/enroll ─────────────────────────────────────
 router.post('/:courseId/enroll', verifyToken, async (req, res) => {
   try {
@@ -293,6 +544,9 @@ router.post('/:courseId/enroll', verifyToken, async (req, res) => {
     const course = await Course.findById(req.params.courseId);
     if (!course) {
       return res.status(404).json({ message: 'Course not found.' });
+    }
+    if (course.isArchived) {
+      return res.status(400).json({ message: 'This course is archived and no longer accepting enrollments.' });
     }
 
     // Idempotent: return 200 if already enrolled
@@ -459,6 +713,10 @@ router.post('/:courseId/lectures/:lectureId/quiz/answer', verifyToken, async (re
       return res.status(404).json({ message: 'Lecture progress record not found.' });
     }
 
+    if (!lecSubdoc.videoWatched) {
+      return res.status(403).json({ message: 'Quiz locked: lecture video must be watched first.' });
+    }
+
     // Server-side grading — correctOptionIndex never leaves the server
     const isCorrect =
       typeof selectedOptionIndex === 'number' && selectedOptionIndex === question.correctOptionIndex;
@@ -522,6 +780,10 @@ router.post('/:courseId/lectures/:lectureId/quiz/finalize', verifyToken, async (
     const lecSubdoc = enrollment.lectures.find((l) => l.lectureId.toString() === lectureId);
     if (!lecSubdoc) {
       return res.status(404).json({ message: 'Lecture progress record not found.' });
+    }
+
+    if (!lecSubdoc.videoWatched) {
+      return res.status(403).json({ message: 'Quiz locked: lecture video must be watched first.' });
     }
 
     // Calculate score from recorded question attempts

@@ -71,8 +71,8 @@ function EnrolledCard({ enrollment, onSelect }) {
   const { course, progress } = enrollment;
   if (!course) return null;
   const percent = progress.total > 0
-    ? Math.round((progress.completed / progress.total) * 100) : 0;
-  const isDone = percent === 100;
+    ? Math.min(100, Math.round((progress.completed / progress.total) * 100)) : 0;
+  const isDone = percent === 100 || (progress.total > 0 && progress.completed >= progress.total);
 
   return (
     <Card
@@ -100,9 +100,16 @@ function EnrolledCard({ enrollment, onSelect }) {
       }} />
       <Card.Body className="p-4 d-flex flex-column">
         <div className="d-flex justify-content-between align-items-start mb-2">
-          <h5 className="fw-bold text-white mb-0" style={{ lineHeight: 1.3 }}>
-            {course.title}
-          </h5>
+          <div className="d-flex align-items-center gap-2 flex-wrap">
+            <h5 className="fw-bold text-white mb-0" style={{ lineHeight: 1.3 }}>
+              {course.title}
+            </h5>
+            {course.isArchived && (
+              <Badge bg="secondary" pill style={{ fontSize: '0.65rem' }}>
+                📦 Archived
+              </Badge>
+            )}
+          </div>
           {isDone && <Badge bg="success" pill>✅</Badge>}
         </div>
         <p className="text-secondary small mb-3" style={{ flexGrow: 1 }}>
@@ -209,8 +216,9 @@ function Dashboard() {
 
       const completedIdx = updated.findIndex((l) => l._id === completedLectureId);
       const isLastLecture = completedIdx === updated.length - 1;
+      const allDone = updated.length > 0 && updated.every((l) => l.completed);
 
-      if (isLastLecture || courseCompleted) {
+      if (isLastLecture || courseCompleted || allDone) {
         // Show course-completion celebration modal
         setShowCourseCompleted(true);
       } else {
@@ -219,20 +227,26 @@ function Dashboard() {
         if (next && !next.completed) setCurrentLecture(next);
       }
 
+      // Count actual completed lectures directly from the updated list
+      const actualCompleted = updated.filter((l) => l.completed).length;
+
+      // Update progress badge in the grid accurately based on ACTUAL completed count
+      setEnrollments((prevEnrs) =>
+        prevEnrs.map((enr) => {
+          if (enr.course?._id !== selectedEnrollment?.course?._id) return enr;
+          const total = enr.progress?.total || updated.length;
+          return {
+            ...enr,
+            progress: {
+              total,
+              completed: Math.min(actualCompleted, total),
+            },
+          };
+        })
+      );
+
       return updated;
     });
-
-    // Update progress badge in the grid
-    setEnrollments((prev) =>
-      prev.map((enr) => {
-        if (enr.course?._id !== selectedEnrollment?.course?._id) return enr;
-        const newCompleted = enr.progress.completed + 1;
-        return {
-          ...enr,
-          progress: { ...enr.progress, completed: newCompleted },
-        };
-      })
-    );
   }, [selectedEnrollment]);
 
   // ── Back to grid ────────────────────────────────────────────────────────────
@@ -242,6 +256,7 @@ function Dashboard() {
     setLectures([]);
     setCurrentLecture(null);
     setShowCourseCompleted(false);
+    fetchEnrollments();
   };
 
   // ─── RENDER: Grid view ────────────────────────────────────────────────────

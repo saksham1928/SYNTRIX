@@ -16,7 +16,7 @@ const Register = lazy(() => import('../pages/Auth/Register'));
 const AdminLayout = lazy(() => import('../pages/Admin/AdminLayout'));
 const AdminDashboard = lazy(() => import('../pages/Admin/AdminDashboard'));
 const AdminCourses = lazy(() => import('../pages/Admin/AdminCourses'));
-const CreateCourseForm = lazy(() => import('../pages/Admin/CreateCourseForm'));
+const CourseForm = lazy(() => import('../pages/Admin/CourseForm'));
 const AdminStudents = lazy(() => import('../pages/Admin/AdminStudents'));
 const AdminHeatmap = lazy(() => import('../pages/Admin/AdminHeatmap'));
 
@@ -62,7 +62,8 @@ function AppRoutes() {
         }>
           <Route index element={<AdminDashboard />} />
           <Route path="courses" element={<AdminCourses />} />
-          <Route path="courses/new" element={<CreateCourseForm />} />
+          <Route path="courses/new" element={<CourseForm />} />
+          <Route path="courses/:id/edit" element={<CourseForm />} />
           <Route path="courses/:courseId/lectures/:lectureId/heatmap" element={<AdminHeatmap />} />
           <Route path="students" element={<AdminStudents />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />

@@ -16,6 +16,7 @@ app.get('/', (req, res) => {
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/courses', require('./routes/courses'));
+app.use('/api/admin/students', require('./routes/adminStudents'));
 
 // The updated connection block using the Server API configuration
 mongoose.connect(process.env.MONGO_URI, {
@@ -33,4 +34,4 @@ mongoose.connect(process.env.MONGO_URI, {
   })
   .catch((error) => {
     console.error('Error connecting to MongoDB:', error.message);
-  });
+  });
