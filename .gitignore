@@ -34,3 +34,12 @@ yarn-error.log*
 
 # Environment variables
 .env
+
+#my files
+# Ignore all personal/scratch markdown files everywhere
+*.md
+**/*.md
+
+# Keep README files tracked
+!README.md
+!**/README.md

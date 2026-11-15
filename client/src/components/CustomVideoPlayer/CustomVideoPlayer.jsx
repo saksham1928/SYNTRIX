@@ -28,7 +28,16 @@ const formatTime = (timeInSeconds) => {
  *   onPlayStateChange(playing: bool) — fired on play/pause
  *   onVideoEnded()   — fired when YouTube player reports state 0 (ENDED)
  */
-const CustomVideoPlayer = forwardRef(({ videoId, onPlayStateChange, onVideoEnded }, ref) => {
+const CustomVideoPlayer = forwardRef(({
+  videoId,
+  onPlayStateChange,
+  onVideoEnded,
+  activeAssist,          // null | 'confusion' | 'drowsiness'
+  onAssistRewind,        // () => void
+  onAssistResume,        // () => void
+  stretchDuration = 45,  // seconds for stretch timer
+  rewindSeconds = 15,    // seconds for rewind
+}, ref) => {
   const containerRef = useRef(null);
   const internalPlayerRef = useRef(null);
 
@@ -39,6 +48,37 @@ const CustomVideoPlayer = forwardRef(({ videoId, onPlayStateChange, onVideoEnded
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
+  const [stretchSecondsLeft, setStretchSecondsLeft] = useState(stretchDuration);
+  const isDismissingRef = useRef(false);
+
+  useEffect(() => {
+    isDismissingRef.current = false;
+    if (activeAssist === 'drowsiness') {
+      const targetEndTime = Date.now() + stretchDuration * 1000;
+      setStretchSecondsLeft(stretchDuration);
+
+      const timer = setInterval(() => {
+        const remaining = Math.max(0, Math.ceil((targetEndTime - Date.now()) / 1000));
+        setStretchSecondsLeft(remaining);
+        if (remaining <= 0) clearInterval(timer);
+      }, 250);
+
+      return () => clearInterval(timer);
+    }
+  }, [activeAssist, stretchDuration]);
+
+  const handleRewindClick = () => {
+    if (isDismissingRef.current) return;
+    isDismissingRef.current = true;
+    onAssistRewind?.();
+  };
+
+  const handleResumeClick = () => {
+    if (isDismissingRef.current) return;
+    isDismissingRef.current = true;
+    onAssistResume?.();
+  };
+
   // Reset progress trackers whenever the video changes
   useEffect(() => {
     setCurrentTime(0);
@@ -47,13 +87,21 @@ const CustomVideoPlayer = forwardRef(({ videoId, onPlayStateChange, onVideoEnded
     setIsPlaying(false);
   }, [videoId]);
 
-  // Expose playVideo / pauseVideo / resetPlayer to AutoControlledVideo
   useImperativeHandle(ref, () => ({
     playVideo: () => {
       if (internalPlayerRef.current) internalPlayerRef.current.playVideo();
     },
     pauseVideo: () => {
       if (internalPlayerRef.current) internalPlayerRef.current.pauseVideo();
+    },
+    getCurrentTime: () => currentTime,
+    getDuration: () => duration,
+    rewind: (seconds) => {
+      if (internalPlayerRef.current) {
+        const target = Math.max(0, currentTime - seconds);
+        internalPlayerRef.current.seekTo(target, true);
+        setCurrentTime(target);
+      }
     },
     // Wipes currentTime AND maxTimeWatched to 00:00 so anti-skip is
     // fully re-engaged when a student must rewatch after failing the quiz.
@@ -205,6 +253,52 @@ const CustomVideoPlayer = forwardRef(({ videoId, onPlayStateChange, onVideoEnded
           </div>
         </div>
       </div>
+
+      {activeAssist && (
+        <div className="assist-overlay">
+          {activeAssist === 'confusion' && (
+            <div className="assist-card">
+              <div className="assist-icon">💡</div>
+              <h5 className="assist-title">Challenging Concept?</h5>
+              <p className="assist-desc">
+                Looks like this section was tricky. Would you like to review the last {rewindSeconds} seconds?
+              </p>
+              <div className="assist-actions">
+                <button className="assist-btn-primary" onClick={handleRewindClick}>
+                  ⏪ Rewind {rewindSeconds}s
+                </button>
+                <button className="assist-btn-secondary" onClick={handleResumeClick}>
+                  Keep Watching ▶
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeAssist === 'drowsiness' && (
+            <div className="assist-card">
+              <div className="assist-icon">☕</div>
+              <h5 className="assist-title">Feeling Tired? Take a Stretch!</h5>
+              <p className="assist-desc">
+                We noticed signs of fatigue. Take a quick breather and stretch your neck.
+              </p>
+              <div className="assist-timer-badge">
+                {stretchSecondsLeft > 0 ? `Break time: ${stretchSecondsLeft}s` : '✅ Refreshed & Ready!'}
+              </div>
+              <div className="assist-actions">
+                {stretchSecondsLeft > 0 ? (
+                  <button className="assist-btn-secondary" onClick={handleResumeClick}>
+                    Skip & Resume Now ▶
+                  </button>
+                ) : (
+                  <button className="assist-btn-primary pulse" onClick={handleResumeClick}>
+                    I'm Refreshed — Resume Lecture ▶
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 });

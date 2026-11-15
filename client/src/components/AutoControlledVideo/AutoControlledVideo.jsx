@@ -4,6 +4,7 @@ import LectureQuiz from "../LectureQuiz/LectureQuiz";
 import { useFaceMeshDetection } from "../../hooks/useFaceMeshDetection";
 import WebcamMonitor from "../WebcamMonitor/WebcamMonitor";
 import { Row, Col, Card, Badge, Alert } from "react-bootstrap";
+import { COGNITIVE_CONFIG } from "../../utils/faceDetectionConfig";
 const API_BASE = "http://localhost:5000";
 const TOKEN_KEY = "stryx_token";
 
@@ -35,6 +36,7 @@ function AutoControlledVideo({
   const webcamRef = useRef(null);
   const [isVideoPlaying, setIsVideoPlaying] = useState(false);
   const [submittingWatched, setSubmittingWatched] = useState(false);
+  const [activeAssist, setActiveAssist] = useState(null); // null | 'confusion' | 'drowsiness'
 
   // If the student already has videoWatched:true but completed:false
   // (e.g. they reloaded mid-quiz) start straight on the quiz view.
@@ -49,27 +51,73 @@ function AutoControlledVideo({
     } else {
       setViewMode("video");
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    setActiveAssist(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lectureId]);
 
   // Focus callbacks
   const handleFocusLost = useCallback(() => {
+    if (activeAssist) return;
     playerRef.current?.pauseVideo();
     setIsVideoPlaying(false);
-  }, []);
+  }, [activeAssist]);
 
   const handleFocusRegained = useCallback(() => {
+    if (activeAssist) return; // Mute auto-resume while stretch/confusion modal is open
     playerRef.current?.playVideo();
     setIsVideoPlaying(true);
+  }, [activeAssist]);
+
+  const handleConfusion = useCallback(() => {
+    if (!isVideoPlaying || activeAssist) return;
+    const currentTime = playerRef.current?.getCurrentTime?.() ?? 0;
+    const duration = playerRef.current?.getDuration?.() ?? 0;
+
+    // Grace periods
+    if (currentTime < COGNITIVE_CONFIG.START_GRACE_SECONDS) return;
+    if (duration > 0 && duration - currentTime <= COGNITIVE_CONFIG.END_BUFFER_SECONDS) return;
+
+    playerRef.current?.pauseVideo();
+    setIsVideoPlaying(false);
+    setActiveAssist("confusion");
+  }, [isVideoPlaying, activeAssist]);
+
+  const handleDrowsiness = useCallback(() => {
+    if (!isVideoPlaying || activeAssist) return;
+    const currentTime = playerRef.current?.getCurrentTime?.() ?? 0;
+    const duration = playerRef.current?.getDuration?.() ?? 0;
+
+    // Grace periods
+    if (currentTime < COGNITIVE_CONFIG.START_GRACE_SECONDS) return;
+    if (duration > 0 && duration - currentTime <= COGNITIVE_CONFIG.END_BUFFER_SECONDS) return;
+
+    playerRef.current?.pauseVideo();
+    setIsVideoPlaying(false);
+    setActiveAssist("drowsiness");
+  }, [isVideoPlaying, activeAssist]);
+
+  const handleAssistRewind = useCallback(() => {
+    playerRef.current?.rewind(COGNITIVE_CONFIG.CONFUSION.REWIND_SECONDS);
+    playerRef.current?.playVideo();
+    setIsVideoPlaying(true);
+    setActiveAssist(null);
   }, []);
 
-  // Face detection - disabled while quiz is active
+  const handleAssistResume = useCallback(() => {
+    playerRef.current?.playVideo();
+    setIsVideoPlaying(true);
+    setActiveAssist(null);
+  }, []);
+
   const { isInitialized, isFocused, error: faceError, debugInfo } = useFaceMeshDetection(
     webcamRef,
     {
       onFocusLost: handleFocusLost,
       onFocusRegained: handleFocusRegained,
+      onConfusion: handleConfusion,
+      onDrowsiness: handleDrowsiness,
       enabled: viewMode === "video",
+      isAssistActive: !!activeAssist,
     }
   );
 
@@ -79,7 +127,7 @@ function AutoControlledVideo({
     if (isInitialized && viewMode === "video" && !faceError) {
       playerRef.current?.playVideo();
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isInitialized]);
 
   // Video ENDED
@@ -113,6 +161,7 @@ function AutoControlledVideo({
     }
 
     setViewMode("quiz");
+    setActiveAssist(null);
   }, [courseId, lectureId, lecture, submittingWatched, onLectureCompleted]);
 
   // Quiz callbacks
@@ -124,6 +173,7 @@ function AutoControlledVideo({
   const handleRewatchRequested = useCallback(() => {
     playerRef.current?.resetPlayer();
     setViewMode("video");
+    setActiveAssist(null);
   }, []);
 
   const isQuizActive = viewMode === "quiz";
@@ -171,6 +221,11 @@ function AutoControlledVideo({
                   videoId={videoId}
                   onPlayStateChange={setIsVideoPlaying}
                   onVideoEnded={handleVideoEnded}
+                  activeAssist={activeAssist}
+                  onAssistRewind={handleAssistRewind}
+                  onAssistResume={handleAssistResume}
+                  stretchDuration={COGNITIVE_CONFIG.DROWSINESS.STRETCH_TIMER_SECONDS}
+                  rewindSeconds={COGNITIVE_CONFIG.CONFUSION.REWIND_SECONDS}
                 />
               </div>
             )}
@@ -210,7 +265,8 @@ function AutoControlledVideo({
           isFocused={isFocused}
           debugInfo={debugInfo}
           showPreview={true}
-          isPaused={isQuizActive}
+          isPaused={isQuizActive || !!activeAssist}
+          activeAssist={activeAssist}
         />
 
         {lectureListSlot && (

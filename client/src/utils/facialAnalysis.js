@@ -132,3 +132,45 @@ export function detectFocus(faceLandmarks) {
     },
   };
 }
+
+/**
+ * Extracts normalized cognitive and fatigue metrics from MediaPipe FaceLandmarker blendshapes.
+ * Uses geometric Mouth Aspect Ratio (MAR) fallback to guarantee yawn detection in dim lighting.
+ *
+ * @param {Array<{ categoryName: string, score: number }>} categories
+ * @param {Array<{ x: number, y: number, z: number }>} [landmarks=null]
+ * @returns {{ browDownScore: number, jawOpenScore: number }}
+ */
+export function extractCognitiveScores(categories, landmarks = null) {
+  let browDownLeft = 0;
+  let browDownRight = 0;
+  let jawOpen = 0;
+
+  if (categories && Array.isArray(categories)) {
+    for (let i = 0; i < categories.length; i++) {
+      const item = categories[i];
+      if (item.categoryName === 'browDownLeft') browDownLeft = item.score;
+      else if (item.categoryName === 'browDownRight') browDownRight = item.score;
+      else if (item.categoryName === 'jawOpen') jawOpen = item.score;
+    }
+  }
+
+  // Geometric Mouth Aspect Ratio (MAR) fallback for dim lighting
+  let mar = 0;
+  if (landmarks && landmarks.length >= 309) {
+    const topLip = landmarks[13];
+    const bottomLip = landmarks[14];
+    const leftCorner = landmarks[78];
+    const rightCorner = landmarks[308];
+    if (topLip && bottomLip && leftCorner && rightCorner) {
+      const vDist = distance(topLip, bottomLip);
+      const hDist = distance(leftCorner, rightCorner);
+      if (hDist > 0) mar = vDist / hDist;
+    }
+  }
+
+  return {
+    browDownScore: (browDownLeft + browDownRight) / 2,
+    jawOpenScore: Math.max(jawOpen, mar),
+  };
+}

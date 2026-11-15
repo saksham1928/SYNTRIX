@@ -1,21 +1,38 @@
 import { useRef, useEffect, useState, useCallback } from "react";
 import { FaceLandmarker, FilesetResolver } from "@mediapipe/tasks-vision";
-import { detectFocus } from "../utils/facialAnalysis";
-import { FACE_DETECTION_CONFIG } from "../utils/faceDetectionConfig";
+import { detectFocus, extractCognitiveScores } from "../utils/facialAnalysis";
+import { FACE_DETECTION_CONFIG, COGNITIVE_CONFIG } from "../utils/faceDetectionConfig";
 
 export function useFaceMeshDetection(webcamRef, options = {}) {
   const {
     onFocusLost,
     onFocusRegained,
+    onConfusion,
+    onDrowsiness,
     focusLossThreshold = FACE_DETECTION_CONFIG.FOCUS_LOSS_THRESHOLD,
     // Set enabled=false to skip initialization entirely (deferred mode)
     enabled = true,
+    isAssistActive = false,
   } = options;
 
   const faceLandmarkerRef = useRef(null);
   const animationRef = useRef(null);
   const lastFocusTimeRef = useRef(Date.now());
   const wasFocusedRef = useRef(true);
+
+  const callbacksRef = useRef({ onFocusLost, onFocusRegained, onConfusion, onDrowsiness });
+  callbacksRef.current = { onFocusLost, onFocusRegained, onConfusion, onDrowsiness };
+
+  const isAssistActiveRef = useRef(isAssistActive);
+  isAssistActiveRef.current = isAssistActive;
+
+  const lastTimestampRef = useRef(0);
+  const lastSampleTimeRef = useRef(0);
+  const confusionBufferRef = useRef([]); // [{ timestamp, score }]
+  const yawnStartRef = useRef(null);
+  const lastYawnLossRef = useRef(null);
+  const lastConfusionTriggerRef = useRef(0);
+  const lastDrowsinessTriggerRef = useRef(0);
 
   const [isInitialized, setIsInitialized] = useState(false);
   const [isFocused, setIsFocused] = useState(true);
@@ -49,6 +66,7 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
             },
             runningMode: "VIDEO",
             numFaces: 1,
+            outputFaceBlendshapes: true,
             minFaceDetectionConfidence: FACE_DETECTION_CONFIG.MIN_DETECTION_CONFIDENCE,
             minFacePresenceConfidence: FACE_DETECTION_CONFIG.MIN_DETECTION_CONFIDENCE,
             minTrackingConfidence: FACE_DETECTION_CONFIG.MIN_TRACKING_CONFIDENCE,
@@ -63,6 +81,7 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
             },
             runningMode: "VIDEO",
             numFaces: 1,
+            outputFaceBlendshapes: true,
             minFaceDetectionConfidence: FACE_DETECTION_CONFIG.MIN_DETECTION_CONFIDENCE,
             minFacePresenceConfidence: FACE_DETECTION_CONFIG.MIN_DETECTION_CONFIDENCE,
             minTrackingConfidence: FACE_DETECTION_CONFIG.MIN_TRACKING_CONFIDENCE,
@@ -112,6 +131,10 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
         localLandmarker.close();
       }
 
+      confusionBufferRef.current = [];
+      yawnStartRef.current = null;
+      lastYawnLossRef.current = null;
+
       setIsInitialized(false);
     };
   }, [enabled]); // re-run when enabled changes (deferred init)
@@ -129,7 +152,11 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
     }
 
     const video = webcamRef.current.video;
-    const nowInMs = Date.now();
+    let nowInMs = Date.now();
+    if (nowInMs <= lastTimestampRef.current) {
+      nowInMs = lastTimestampRef.current + 1;
+    }
+    lastTimestampRef.current = nowInMs;
 
     try {
       // Detect face landmarks (478 points)
@@ -140,16 +167,87 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
         const landmarks = results.faceLandmarks[0];
         const focusResult = detectFocus(landmarks);
 
+        // Cognitive & Fatigue Evaluation
+        const categories = results.faceBlendshapes?.[0]?.categories || [];
+        const { browDownScore, jawOpenScore } = extractCognitiveScores(categories, landmarks);
+
+        // Throttled Sampling every 200ms
+        if (nowInMs - lastSampleTimeRef.current >= 200) {
+          lastSampleTimeRef.current = nowInMs;
+
+          // 1. Confusion Sliding Window
+          if (COGNITIVE_CONFIG.CONFUSION.ENABLED) {
+            confusionBufferRef.current.push({ timestamp: nowInMs, score: browDownScore });
+            const cutoff = nowInMs - COGNITIVE_CONFIG.CONFUSION.SUSTAINED_TIME_MS;
+            confusionBufferRef.current = confusionBufferRef.current.filter((s) => s.timestamp >= cutoff);
+
+            // Guard: Must span at least the full sustained window to prevent false short-buffer triggers
+            const buffer = confusionBufferRef.current;
+            if (buffer.length > 0) {
+              const timeSpan = buffer[buffer.length - 1].timestamp - buffer[0].timestamp;
+              if (timeSpan >= COGNITIVE_CONFIG.CONFUSION.SUSTAINED_TIME_MS * 0.8) {
+                const furrowedCount = buffer.filter(
+                  (s) => s.score >= COGNITIVE_CONFIG.CONFUSION.BROW_DOWN_THRESHOLD
+                ).length;
+                const ratio = furrowedCount / buffer.length;
+
+                if (
+                  ratio >= COGNITIVE_CONFIG.CONFUSION.CONFIDENCE_RATIO &&
+                  nowInMs - lastConfusionTriggerRef.current >= COGNITIVE_CONFIG.CONFUSION.COOLDOWN_MS
+                ) {
+                  lastConfusionTriggerRef.current = nowInMs;
+                  confusionBufferRef.current = []; // Clear buffer after trigger
+                  callbacksRef.current.onConfusion?.();
+                }
+              }
+            }
+          }
+
+          // 2. Drowsiness / Yawn Detection
+          if (COGNITIVE_CONFIG.DROWSINESS.ENABLED) {
+            if (jawOpenScore >= COGNITIVE_CONFIG.DROWSINESS.JAW_OPEN_THRESHOLD) {
+              lastYawnLossRef.current = null;
+              if (!yawnStartRef.current) {
+                yawnStartRef.current = nowInMs;
+              } else {
+                const yawnDuration = nowInMs - yawnStartRef.current;
+                if (
+                  yawnDuration >= COGNITIVE_CONFIG.DROWSINESS.SUSTAINED_HOLD_MS &&
+                  nowInMs - lastDrowsinessTriggerRef.current >= COGNITIVE_CONFIG.DROWSINESS.COOLDOWN_MS
+                ) {
+                  lastDrowsinessTriggerRef.current = nowInMs;
+                  yawnStartRef.current = null;
+                  callbacksRef.current.onDrowsiness?.();
+                }
+              }
+            } else {
+              // 300ms jitter buffer for 1-frame camera tracking drops
+              if (yawnStartRef.current) {
+                if (!lastYawnLossRef.current) {
+                  lastYawnLossRef.current = nowInMs;
+                } else if (nowInMs - lastYawnLossRef.current > COGNITIVE_CONFIG.DROWSINESS.JITTER_TOLERANCE_MS) {
+                  yawnStartRef.current = null;
+                  lastYawnLossRef.current = null;
+                }
+              }
+            }
+          }
+        }
+
         setIsFocused(focusResult.isFocused);
 
-        if (focusResult.isFocused) {
+        if (isAssistActiveRef.current) {
+          // Assist modal is active: keep timestamps fresh and mute focus changes
+          lastFocusTimeRef.current = nowInMs;
+          wasFocusedRef.current = true;
+          setDebugInfo("Assist active - focus paused");
+        } else if (focusResult.isFocused) {
           // User is focused
           lastFocusTimeRef.current = nowInMs;
 
-          // Check if focus was just regained
           if (!wasFocusedRef.current) {
             wasFocusedRef.current = true;
-            onFocusRegained?.();
+            callbacksRef.current.onFocusRegained?.();
           }
 
           setDebugInfo(
@@ -171,22 +269,27 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
             `Yaw: ${focusResult.details.yaw}° |Roll: ${focusResult.details.roll}° | Pitch: ${focusResult.details.pitch}°`
           );
 
-          // Check if focus was lost for too long
           if (timeSinceFocus > focusLossThreshold && wasFocusedRef.current) {
             wasFocusedRef.current = false;
-            onFocusLost?.();
+            callbacksRef.current.onFocusLost?.();
           }
         }
       } else {
         // No face detected at all
-        setIsFocused(false);
-        const timeSinceFocus = nowInMs - lastFocusTimeRef.current;
+        if (isAssistActiveRef.current) {
+          lastFocusTimeRef.current = nowInMs;
+          wasFocusedRef.current = true;
+          setDebugInfo("Assist active - camera paused");
+        } else {
+          setIsFocused(false);
+          const timeSinceFocus = nowInMs - lastFocusTimeRef.current;
 
-        setDebugInfo(` No face detected (${timeSinceFocus}ms)`);
+          setDebugInfo(` No face detected (${timeSinceFocus}ms)`);
 
-        if (timeSinceFocus > focusLossThreshold && wasFocusedRef.current) {
-          wasFocusedRef.current = false;
-          onFocusLost?.();
+          if (timeSinceFocus > focusLossThreshold && wasFocusedRef.current) {
+            wasFocusedRef.current = false;
+            callbacksRef.current.onFocusLost?.();
+          }
         }
       }
     } catch (err) {
@@ -195,7 +298,7 @@ export function useFaceMeshDetection(webcamRef, options = {}) {
     }
 
     animationRef.current = requestAnimationFrame(detectFaceAndFocus);
-  }, [webcamRef, onFocusLost, onFocusRegained, focusLossThreshold]);
+  }, [webcamRef, focusLossThreshold]);
 
   // Start detection loop only after model is fully initialized
   useEffect(() => {
