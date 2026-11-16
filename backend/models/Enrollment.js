@@ -22,7 +22,6 @@ const enrollmentLectureSchema = new mongoose.Schema(
     questionScores: [questionScoreSchema],             // detailed attempt record per question
     completed: { type: Boolean, default: false },      // true ONLY when videoWatched AND quizPassed
     completedAt: { type: Date, default: null },
-    distractionCount: { type: Number, default: 0 },
   },
   { _id: false }
 );

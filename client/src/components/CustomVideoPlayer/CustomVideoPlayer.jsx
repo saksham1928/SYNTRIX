@@ -32,6 +32,7 @@ const CustomVideoPlayer = forwardRef(({
   videoId,
   onPlayStateChange,
   onVideoEnded,
+  onRewind,              // (fromTime, toTime) => void
   activeAssist,          // null | 'confusion' | 'drowsiness'
   onAssistRewind,        // () => void
   onAssistResume,        // () => void
@@ -70,6 +71,7 @@ const CustomVideoPlayer = forwardRef(({
   const handleRewindClick = () => {
     if (isDismissingRef.current) return;
     isDismissingRef.current = true;
+    onRewind?.(currentTime, Math.max(0, currentTime - rewindSeconds));
     onAssistRewind?.();
   };
 
@@ -128,6 +130,11 @@ const CustomVideoPlayer = forwardRef(({
       // Playing
       setIsPlaying(true);
       onPlayStateChange?.(true);
+      // Ensure duration resolved if initially 0 on onReady
+      if (!duration || duration <= 0) {
+        const d = event.target.getDuration();
+        if (d > 0) setDuration(d);
+      }
     } else if (event.data === 2) {
       // Paused
       setIsPlaying(false);
@@ -162,6 +169,11 @@ const CustomVideoPlayer = forwardRef(({
     const clickX = e.clientX - rect.left;
     const percent = Math.max(0, Math.min(1, clickX / rect.width));
     const requestedTime = percent * duration;
+
+    // Detect backwards seek >= 2s for comprehension rewind telemetry
+    if (currentTime - requestedTime >= 2) {
+      onRewind?.(currentTime, requestedTime);
+    }
 
     // No-forward rule: can only seek back to already-watched time
     if (requestedTime <= maxTimeWatched) {

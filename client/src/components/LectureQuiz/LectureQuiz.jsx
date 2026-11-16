@@ -27,6 +27,7 @@ function LectureQuiz({
   isLastLecture = false,
   onQuizPassed,
   onRewatchRequested,
+  onQuizEvaluated,
 }) {
   // Shuffle questions once on mount (options order preserved)
   const [shuffledQuestions] = useState(() =>
@@ -50,6 +51,11 @@ function LectureQuiz({
   const submittingRef     = useRef(false);
   const phaseRef          = useRef('answering');
   const currentIndexRef   = useRef(0);
+  const accumulatedResultsRef = useRef([]);
+
+  useEffect(() => {
+    accumulatedResultsRef.current = [];
+  }, [lectureId]);
 
   // Keep refs in sync
   useEffect(() => { selectedOptionRef.current = selectedOption; }, [selectedOption]);
@@ -86,16 +92,28 @@ function LectureQuiz({
 
       if (res.ok) {
         const data = await res.json();
+        accumulatedResultsRef.current.push({
+          questionId: question._id,
+          isCorrect: Boolean(data.isCorrect),
+        });
         setReviewData({
           isCorrect: data.isCorrect,
           correctOptionIndex: data.correctOptionIndex,
         });
       } else {
+        accumulatedResultsRef.current.push({
+          questionId: question._id,
+          isCorrect: false,
+        });
         console.error('Failed to submit answer:', await res.text());
         // Still show review so student isn't stuck
         setReviewData(null);
       }
     } catch (err) {
+      accumulatedResultsRef.current.push({
+        questionId: question._id,
+        isCorrect: false,
+      });
       console.error('Network error submitting answer:', err);
       setReviewData(null);
     } finally {
@@ -176,6 +194,11 @@ function LectureQuiz({
         setFinalResult(data);
         phaseRef.current = 'results';
         setPhase('results');
+        // Dispatch full evaluation with accumulated question breakdown
+        onQuizEvaluated?.({
+          ...data,
+          questionResults: [...accumulatedResultsRef.current],
+        });
       } else {
         console.error('Failed to finalize quiz:', await res.text());
       }

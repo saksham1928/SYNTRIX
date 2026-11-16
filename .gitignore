@@ -39,6 +39,7 @@ yarn-error.log*
 # Ignore all personal/scratch markdown files everywhere
 *.md
 **/*.md
+bugs.txt
 
 # Keep README files tracked
 !README.md

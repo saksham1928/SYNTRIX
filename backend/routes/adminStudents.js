@@ -96,7 +96,6 @@ router.get('/:studentId', verifyToken, requireAdmin, async (req, res) => {
                 questionScores: [],
                 completed: false,
                 completedAt: null,
-                distractionCount: 0,
               };
               enr.lectures.push(prog);
               enrollmentNeedsSave = true;
@@ -112,7 +111,6 @@ router.get('/:studentId', verifyToken, requireAdmin, async (req, res) => {
               quizPassed: prog.quizPassed || false,
               completed: prog.completed || false,
               completedAt: prog.completedAt || null,
-              distractionCount: prog.distractionCount || 0,
             };
           });
 
@@ -171,7 +169,6 @@ router.post('/:studentId/courses/:courseId/lectures/:lectureId/reset-quiz', veri
         quizPassed: false,
         completed: false,
         completedAt: null,
-        distractionCount: 0,
         questionScores: [],
       });
       lecSubdoc = enrollment.lectures[enrollment.lectures.length - 1];
@@ -225,7 +222,6 @@ router.post('/:studentId/courses/:courseId/lectures/:lectureId/manual-pass', ver
         quizPassed: true,
         completed: true,
         completedAt: new Date(),
-        distractionCount: 0,
         questionScores: [],
       });
       lecSubdoc = enrollment.lectures[enrollment.lectures.length - 1];

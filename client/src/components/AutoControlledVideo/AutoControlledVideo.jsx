@@ -4,7 +4,7 @@ import LectureQuiz from "../LectureQuiz/LectureQuiz";
 import { useFaceMeshDetection } from "../../hooks/useFaceMeshDetection";
 import WebcamMonitor from "../WebcamMonitor/WebcamMonitor";
 import { Row, Col, Card, Badge, Alert } from "react-bootstrap";
-import { COGNITIVE_CONFIG } from "../../utils/faceDetectionConfig";
+import { COGNITIVE_CONFIG, TELEMETRY_CONFIG } from "../../utils/faceDetectionConfig";
 const API_BASE = "http://localhost:5000";
 const TOKEN_KEY = "stryx_token";
 
@@ -38,6 +38,16 @@ function AutoControlledVideo({
   const [submittingWatched, setSubmittingWatched] = useState(false);
   const [activeAssist, setActiveAssist] = useState(null); // null | 'confusion' | 'drowsiness'
 
+  // First-attempt rule: only capture telemetry if the lecture has not been completed
+  const isFirstAttempt = !lecture?.completed;
+
+  // Telemetry buffer & tracking refs
+  const telemetryEventsRef = useRef([]);
+  const videoDurationRef = useRef(0);
+  const activeDistractionRef = useRef(null); // { startTime, videoTimestamp }
+  const lastRewindTimestampRef = useRef(0);
+  const hasSubmittedTelemetryRef = useRef(false);
+
   // If the student already has videoWatched:true but completed:false
   // (e.g. they reloaded mid-quiz) start straight on the quiz view.
   const [viewMode, setViewMode] = useState(() =>
@@ -52,21 +62,73 @@ function AutoControlledVideo({
       setViewMode("video");
     }
     setActiveAssist(null);
+
+    // Initialize telemetry draft from sessionStorage if recovering mid-quiz
+    try {
+      const draft = sessionStorage.getItem(`telemetry_draft_${lectureId}`);
+      telemetryEventsRef.current = draft ? JSON.parse(draft) : [];
+    } catch {
+      telemetryEventsRef.current = [];
+    }
+    activeDistractionRef.current = null;
+    lastRewindTimestampRef.current = 0;
+    hasSubmittedTelemetryRef.current = false;
+    videoDurationRef.current = 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lectureId]);
 
-  // Focus callbacks
+  // Helper to append a telemetry event and update sessionStorage backup draft
+  const recordTelemetryEvent = useCallback((event) => {
+    if (!isFirstAttempt || hasSubmittedTelemetryRef.current) return;
+    telemetryEventsRef.current.push(event);
+    try {
+      sessionStorage.setItem(
+        `telemetry_draft_${lectureId}`,
+        JSON.stringify(telemetryEventsRef.current)
+      );
+    } catch (err) {
+      console.warn("Could not cache telemetry draft:", err);
+    }
+  }, [isFirstAttempt, lectureId]);
+
+  // Focus callbacks with Start Grace Period and >= 3s noise filter
   const handleFocusLost = useCallback(() => {
     if (activeAssist) return;
     playerRef.current?.pauseVideo();
     setIsVideoPlaying(false);
-  }, [activeAssist]);
+
+    if (isFirstAttempt && !hasSubmittedTelemetryRef.current) {
+      const currentTime = playerRef.current?.getCurrentTime?.() ?? 0;
+      // Gated by START_GRACE_SECONDS: ignore settling-in glances in first N seconds
+      if (currentTime >= TELEMETRY_CONFIG.START_GRACE_SECONDS) {
+        activeDistractionRef.current = {
+          startTime: Date.now(),
+          videoTimestamp: currentTime,
+        };
+      }
+    }
+  }, [activeAssist, isFirstAttempt]);
 
   const handleFocusRegained = useCallback(() => {
     if (activeAssist) return; // Mute auto-resume while stretch/confusion modal is open
     playerRef.current?.playVideo();
     setIsVideoPlaying(true);
-  }, [activeAssist]);
+
+    if (isFirstAttempt && activeDistractionRef.current) {
+      const durationMs = Date.now() - activeDistractionRef.current.startTime;
+      const durationSec = durationMs / 1000;
+      // Gated by MIN_FOCUS_LOSS_MS (>= 3s)
+      if (durationMs >= TELEMETRY_CONFIG.MIN_FOCUS_LOSS_MS) {
+        recordTelemetryEvent({
+          eventType: 'focus_loss',
+          videoTimestamp: Math.max(0, Math.round(activeDistractionRef.current.videoTimestamp * 10) / 10),
+          durationSeconds: Math.round(durationSec * 10) / 10,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      activeDistractionRef.current = null;
+    }
+  }, [activeAssist, isFirstAttempt, recordTelemetryEvent]);
 
   const handleConfusion = useCallback(() => {
     if (!isVideoPlaying || activeAssist) return;
@@ -80,7 +142,15 @@ function AutoControlledVideo({
     playerRef.current?.pauseVideo();
     setIsVideoPlaying(false);
     setActiveAssist("confusion");
-  }, [isVideoPlaying, activeAssist]);
+
+    if (isFirstAttempt && !hasSubmittedTelemetryRef.current) {
+      recordTelemetryEvent({
+        eventType: 'confusion',
+        videoTimestamp: Math.max(0, Math.round(currentTime * 10) / 10),
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }, [isVideoPlaying, activeAssist, isFirstAttempt, recordTelemetryEvent]);
 
   const handleDrowsiness = useCallback(() => {
     if (!isVideoPlaying || activeAssist) return;
@@ -94,7 +164,37 @@ function AutoControlledVideo({
     playerRef.current?.pauseVideo();
     setIsVideoPlaying(false);
     setActiveAssist("drowsiness");
-  }, [isVideoPlaying, activeAssist]);
+
+    if (isFirstAttempt && !hasSubmittedTelemetryRef.current) {
+      recordTelemetryEvent({
+        eventType: 'drowsiness',
+        videoTimestamp: Math.max(0, Math.round(currentTime * 10) / 10),
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }, [isVideoPlaying, activeAssist, isFirstAttempt, recordTelemetryEvent]);
+
+  const handleRewind = useCallback((fromTime, toTime) => {
+    if (!isFirstAttempt || hasSubmittedTelemetryRef.current) return;
+    const now = Date.now();
+    // Debounce rewinds (1s) to prevent double-firing from button + scrubber
+    if (now - lastRewindTimestampRef.current < TELEMETRY_CONFIG.REWIND_DEBOUNCE_MS) return;
+    lastRewindTimestampRef.current = now;
+
+    const safeFrom = Math.max(0, Math.round(fromTime * 10) / 10);
+    const safeTo = Math.max(0, Math.round(toTime * 10) / 10);
+    const distance = Math.max(0, Math.round((safeFrom - safeTo) * 10) / 10);
+
+    if (distance >= TELEMETRY_CONFIG.MIN_REWIND_SECONDS) {
+      recordTelemetryEvent({
+        eventType: 'rewind',
+        videoTimestamp: safeFrom,
+        rewindTo: safeTo,
+        metadata: { distanceSeconds: distance },
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }, [isFirstAttempt, recordTelemetryEvent]);
 
   const handleAssistRewind = useCallback(() => {
     playerRef.current?.rewind(COGNITIVE_CONFIG.CONFUSION.REWIND_SECONDS);
@@ -134,6 +234,24 @@ function AutoControlledVideo({
   const handleVideoEnded = useCallback(async () => {
     if (!courseId || !lectureId) return;
 
+    // Cache duration before video component unmounts
+    const d = playerRef.current?.getDuration?.() ?? 0;
+    if (d > 0) videoDurationRef.current = d;
+
+    // Clamp and finalize any active distraction that hit the video cutoff
+    if (isFirstAttempt && activeDistractionRef.current) {
+      const durationMs = Date.now() - activeDistractionRef.current.startTime;
+      if (durationMs >= TELEMETRY_CONFIG.MIN_FOCUS_LOSS_MS) {
+        recordTelemetryEvent({
+          eventType: 'focus_loss',
+          videoTimestamp: Math.max(0, Math.round(activeDistractionRef.current.videoTimestamp * 10) / 10),
+          durationSeconds: Math.round((durationMs / 1000) * 10) / 10,
+          createdAt: new Date().toISOString(),
+        });
+      }
+      activeDistractionRef.current = null;
+    }
+
     // Rewatch scenario: lecture already completed - advance without quiz
     if (lecture?.completed) {
       onLectureCompleted?.(lectureId);
@@ -162,13 +280,50 @@ function AutoControlledVideo({
 
     setViewMode("quiz");
     setActiveAssist(null);
-  }, [courseId, lectureId, lecture, submittingWatched, onLectureCompleted]);
+  }, [courseId, lectureId, lecture, submittingWatched, onLectureCompleted, isFirstAttempt, recordTelemetryEvent]);
 
   // Quiz callbacks
   const handleQuizPassed = useCallback(({ courseCompleted } = {}) => {
     onLectureCompleted?.(lectureId, { courseCompleted });
     setViewMode("video");
   }, [lectureId, onLectureCompleted]);
+
+  const handleQuizEvaluated = useCallback(async (evaluation) => {
+    if (!isFirstAttempt || hasSubmittedTelemetryRef.current) return;
+    hasSubmittedTelemetryRef.current = true;
+
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+
+    const payload = {
+      courseId,
+      lectureId,
+      videoDuration: Math.round(videoDurationRef.current || 0),
+      quizPassed: Boolean(evaluation.passed),
+      quizScore: Number(evaluation.quizScore) || 0,
+      totalScore: Number(evaluation.totalScore) || 0,
+      questionResults: Array.isArray(evaluation.questionResults) ? evaluation.questionResults : [],
+      events: [...telemetryEventsRef.current],
+    };
+
+    try {
+      // keepalive: true guarantees delivery even if the user immediately navigates away
+      await fetch(`${API_BASE}/api/telemetry/submit`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(payload),
+        keepalive: true,
+      });
+
+      // Clear draft storage upon submission
+      sessionStorage.removeItem(`telemetry_draft_${lectureId}`);
+    } catch (err) {
+      console.error("Telemetry dispatch error:", err);
+    }
+  }, [courseId, lectureId, isFirstAttempt]);
 
   const handleRewatchRequested = useCallback(() => {
     playerRef.current?.resetPlayer();
@@ -221,6 +376,7 @@ function AutoControlledVideo({
                   videoId={videoId}
                   onPlayStateChange={setIsVideoPlaying}
                   onVideoEnded={handleVideoEnded}
+                  onRewind={handleRewind}
                   activeAssist={activeAssist}
                   onAssistRewind={handleAssistRewind}
                   onAssistResume={handleAssistResume}
@@ -254,6 +410,7 @@ function AutoControlledVideo({
             isLastLecture={isLastLecture}
             onQuizPassed={handleQuizPassed}
             onRewatchRequested={handleRewatchRequested}
+            onQuizEvaluated={handleQuizEvaluated}
           />
         )}
       </Col>

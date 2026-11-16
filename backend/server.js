@@ -17,6 +17,7 @@ app.get('/', (req, res) => {
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/courses', require('./routes/courses'));
 app.use('/api/admin/students', require('./routes/adminStudents'));
+app.use('/api/telemetry', require('./routes/telemetry'));
 
 // The updated connection block using the Server API configuration
 mongoose.connect(process.env.MONGO_URI, {

@@ -2,6 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const Course = require('../models/Course');
 const Enrollment = require('../models/Enrollment');
+const LectureTelemetry = require('../models/LectureTelemetry');
 const User = require('../models/User');
 const { verifyToken, requireAdmin } = require('../middleware/auth');
 
@@ -260,7 +261,6 @@ router.get('/:id', verifyToken, async (req, res) => {
             questionScores: [],
             completed: false,
             completedAt: null,
-            distractionCount: 0,
           });
           enrollmentChanged = true;
         }
@@ -465,7 +465,6 @@ router.put('/:id', verifyToken, requireAdmin, async (req, res) => {
                 questionScores: [],
                 completed: false,
                 completedAt: null,
-                distractionCount: 0,
               },
             },
           }
@@ -524,8 +523,9 @@ router.delete('/:id', verifyToken, requireAdmin, async (req, res) => {
     if (!course) return res.status(404).json({ message: 'Course not found.' });
 
     await Course.findByIdAndDelete(id);
-    // Cascade delete enrollments to prevent orphan records
+    // Cascade delete enrollments and telemetry to prevent orphan records
     await Enrollment.deleteMany({ course: id });
+    await LectureTelemetry.deleteMany({ course: id });
 
     return res.json({ message: `Course "${course.title}" and all associated student enrollments deleted.` });
   } catch (err) {

@@ -48,3 +48,20 @@ export const COGNITIVE_CONFIG = {
     STRETCH_TIMER_SECONDS: 45, // Duration of stretch break countdown
   },
 };
+
+export const TELEMETRY_CONFIG = {
+  // Grace period (seconds) at start of lecture before distraction tracking engages
+  START_GRACE_SECONDS: 2,
+
+  // Distraction noise filter: Student must be distracted >= 3000ms to register
+  MIN_FOCUS_LOSS_MS: 3000,
+
+  // Rewind noise filter: Backward jump must be >= 2 seconds to register
+  MIN_REWIND_SECONDS: 2,
+
+  // Cooldowns to prevent spamming
+  CONFUSION_COOLDOWN_MS: 30000,
+  DROWSINESS_COOLDOWN_MS: 30000,
+  REWIND_DEBOUNCE_MS: 1000,
+};
+
