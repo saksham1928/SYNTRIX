@@ -302,7 +302,7 @@ function AdminCourses() {
                             size="sm"
                             className="fw-bold px-3 text-nowrap"
                           >
-                            📊 View Heatmap
+                            View Heatmap
                           </Button>
                         </div>
                       ))}

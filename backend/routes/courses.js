@@ -487,6 +487,28 @@ router.put('/:id', verifyToken, requireAdmin, async (req, res) => {
       );
     }
 
+    // 3. Purge obsolete telemetry if an existing lecture's video URL changed
+    if (changedVideoLectureIds.length > 0) {
+      await LectureTelemetry.deleteMany({
+        course: course._id,
+        lectureId: { $in: changedVideoLectureIds },
+      });
+    }
+
+    // 4. Cascade delete telemetry for any lectures removed from the course curriculum
+    const incomingLectureIds = new Set(
+      processedLectures.filter((l) => l._id).map((l) => l._id.toString())
+    );
+    const removedLectureIds = Array.from(existingLectureMap.keys()).filter(
+      (id) => !incomingLectureIds.has(id)
+    );
+    if (removedLectureIds.length > 0) {
+      await LectureTelemetry.deleteMany({
+        course: course._id,
+        lectureId: { $in: removedLectureIds },
+      });
+    }
+
     return res.json(course);
   } catch (err) {
     console.error('Error updating course:', err);

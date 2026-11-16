@@ -59,6 +59,9 @@ export const TELEMETRY_CONFIG = {
   // Rewind noise filter: Backward jump must be >= 2 seconds to register
   MIN_REWIND_SECONDS: 2,
 
+  // Heatmap aggregation bucket resolution (seconds)
+  HEATMAP_BUCKET_SECONDS: 5,
+
   // Cooldowns to prevent spamming
   CONFUSION_COOLDOWN_MS: 30000,
   DROWSINESS_COOLDOWN_MS: 30000,
